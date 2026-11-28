@@ -15,19 +15,13 @@ class UserModel {
   final int creditScore;
   final UserRole role;
 
-  UserModel copyWith({
-    String? id,
-    String? name,
-    String? phone,
-    int? creditScore,
-    UserRole? role,
-  }) {
+  factory UserModel.fromJson(Map<String, dynamic> value) {
     return UserModel(
-      id: id ?? this.id,
-      name: name ?? this.name,
-      phone: phone ?? this.phone,
-      creditScore: creditScore ?? this.creditScore,
-      role: role ?? this.role,
+      id: value['id'] as String,
+      name: value['name'] as String,
+      phone: value['phone'] as String,
+      creditScore: value['creditScore'] as int,
+      role: UserRole.fromValue(value['role'] as String),
     );
   }
 }

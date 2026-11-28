@@ -1,0 +1,21 @@
+[Unit]
+Description=School bus API
+Requires=bus-db.service
+After=bus-db.service
+
+[Container]
+Image=localhost/school-bus-api:latest
+Pull=never
+ContainerName=bus-api
+Network=bus.network
+Environment=PGHOST=bus-db
+EnvironmentFile=%h/.config/school-bus/db.env
+EnvironmentFile=%h/.config/school-bus/api.env
+PublishPort=127.0.0.1:18080:8000
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target

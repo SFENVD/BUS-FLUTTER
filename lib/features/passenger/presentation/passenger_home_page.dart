@@ -2,13 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/api/workspace_provider.dart';
 import '../../../core/models/app_mode.dart';
 import '../../../core/models/app_notification_model.dart';
 import '../../../core/models/booking_model.dart';
 import '../../../core/models/payment_model.dart';
 import '../../../core/models/trip_model.dart';
 import '../../../core/providers/auth_provider.dart';
-import '../../../core/providers/notification_provider.dart';
 import '../../../core/router/app_routes.dart';
 import '../../../shared/widgets/app_mode_switcher.dart';
 import '../booking/providers/passenger_booking_provider.dart';
@@ -25,8 +25,7 @@ class _PassengerHomePageState extends ConsumerState<PassengerHomePage> {
 
   @override
   Widget build(BuildContext context) {
-    final authState = ref.watch(authControllerProvider);
-    final user = authState.user;
+    final user = ref.watch(workspaceUserProvider);
     final bookingState = ref.watch(passengerBookingProvider);
     final notifications = ref.watch(notificationProvider);
 
@@ -113,7 +112,9 @@ class _PassengerHomePageState extends ConsumerState<PassengerHomePage> {
                       final notificationPanel = _NotificationPanel(
                         notifications: notifications,
                         onMarkAllRead: () {
-                          ref.read(notificationProvider.notifier).markAllRead();
+                          ref
+                              .read(workspaceProvider.notifier)
+                              .perform('mark-read');
                         },
                       );
 
@@ -186,11 +187,6 @@ class _PassengerHomePageState extends ConsumerState<PassengerHomePage> {
       return;
     }
 
-    final user = ref.read(authControllerProvider).user;
-    if (user == null) {
-      return;
-    }
-
     var selectedSeat = seats.first;
 
     await showDialog<void>(
@@ -241,12 +237,8 @@ class _PassengerHomePageState extends ConsumerState<PassengerHomePage> {
                   onPressed: () async {
                     final result = await ref
                         .read(passengerBookingProvider.notifier)
-                        .createBooking(
-                          userId: user.id,
-                          tripId: trip.id,
-                          seatNo: selectedSeat,
-                        );
-                    if (!context.mounted) {
+                        .createBooking(tripId: trip.id, seatNo: selectedSeat);
+                    if (!dialogContext.mounted) {
                       return;
                     }
                     Navigator.of(dialogContext).pop();
@@ -263,9 +255,7 @@ class _PassengerHomePageState extends ConsumerState<PassengerHomePage> {
   }
 
   Future<void> _confirmCancelBooking(BookingModel booking) async {
-    final controller = ref.read(passengerBookingProvider.notifier);
     final trip = ref.read(passengerBookingProvider).tripById(booking.tripId);
-    final penalty = controller.cancellationPenaltyForTrip(trip);
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -275,7 +265,7 @@ class _PassengerHomePageState extends ConsumerState<PassengerHomePage> {
           content: Text(
             '车次：${trip.routeName}\n'
             '发车：${_formatDateTime(trip.departureTime)}\n'
-            '按当前规则将扣减信用分 $penalty 分。',
+            '取消后将扣减信用分，已支付的预约将标记为已退款。',
           ),
           actions: [
             TextButton(
@@ -292,7 +282,7 @@ class _PassengerHomePageState extends ConsumerState<PassengerHomePage> {
       },
     );
 
-    if (confirmed != true) {
+    if (!mounted || confirmed != true) {
       return;
     }
 
@@ -312,7 +302,7 @@ class _PassengerHomePageState extends ConsumerState<PassengerHomePage> {
         return StatefulBuilder(
           builder: (context, setDialogState) {
             return AlertDialog(
-              title: const Text('支付车费'),
+              title: const Text('模拟支付车费'),
               content: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
@@ -356,11 +346,10 @@ class _PassengerHomePageState extends ConsumerState<PassengerHomePage> {
       },
     );
 
-    if (method == null) {
+    if (!mounted || method == null) {
       return;
     }
 
-    _showSnack('正在发起${method.label}...');
     final result = await ref
         .read(passengerBookingProvider.notifier)
         .payBooking(bookingId: booking.id, method: method);
@@ -368,7 +357,7 @@ class _PassengerHomePageState extends ConsumerState<PassengerHomePage> {
   }
 
   void _showNotificationSheet(List<AppNotificationModel> notifications) {
-    ref.read(notificationProvider.notifier).markAllRead();
+    ref.read(workspaceProvider.notifier).perform('mark-read');
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -1137,15 +1126,6 @@ class _BookingActions extends StatelessWidget {
             onPressed: onPay,
             icon: const Icon(Icons.payments_outlined),
             label: const Text('立即支付'),
-          )
-        else if (booking.paymentStatus == BookingPaymentStatus.processing)
-          FilledButton.icon(
-            onPressed: null,
-            icon: const SizedBox.square(
-              dimension: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            label: const Text('支付中'),
           ),
         OutlinedButton.icon(
           key: Key('cancel_${booking.id}'),

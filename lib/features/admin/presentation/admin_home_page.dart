@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/api/workspace_provider.dart';
 import '../../../core/models/admin_driver_model.dart';
 import '../../../core/models/analytics_model.dart';
 import '../../../core/models/dispatch_model.dart';
@@ -18,7 +19,7 @@ class AdminHomePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final user = ref.watch(authControllerProvider).user;
+    final user = ref.watch(workspaceUserProvider);
     final adminState = ref.watch(adminProvider);
 
     if (user == null) {
@@ -244,6 +245,10 @@ class _VehiclePanel extends ConsumerWidget {
     WidgetRef ref, {
     VehicleModel? initialVehicle,
   }) async {
+    if (initialVehicle?.status == VehicleStatus.running) {
+      _showSnack(context, '调度中的车辆在任务结束后可以编辑');
+      return;
+    }
     final data = await showDialog<_VehicleFormData>(
       context: context,
       builder: (dialogContext) {
@@ -254,32 +259,32 @@ class _VehiclePanel extends ConsumerWidget {
       return;
     }
 
-    final controller = ref.read(adminProvider.notifier);
-    final result = initialVehicle == null
-        ? controller.addVehicle(
-            plateNo: data.plateNo,
-            model: data.model,
-            seatCount: data.seatCount,
-            status: data.status,
-          )
-        : controller.updateVehicle(
-            initialVehicle.copyWith(
-              plateNo: data.plateNo,
-              model: data.model,
-              seatCount: data.seatCount,
-              status: data.status,
-            ),
-            expectedVehicle: initialVehicle,
-          );
+    final result = await ref
+        .read(adminProvider.notifier)
+        .saveVehicle(
+          id: initialVehicle?.id,
+          plateNo: data.plateNo,
+          model: data.model,
+          seatCount: data.seatCount,
+          status: data.status,
+        );
+    if (!context.mounted) {
+      return;
+    }
     _showSnack(context, result.message);
   }
 
-  void _deleteVehicle(
+  Future<void> _deleteVehicle(
     BuildContext context,
     WidgetRef ref,
     VehicleModel vehicle,
-  ) {
-    final result = ref.read(adminProvider.notifier).deleteVehicle(vehicle.id);
+  ) async {
+    final result = await ref
+        .read(adminProvider.notifier)
+        .deleteVehicle(vehicle.id);
+    if (!context.mounted) {
+      return;
+    }
     _showSnack(context, result.message);
   }
 }
@@ -342,33 +347,32 @@ class _DriverPanel extends ConsumerWidget {
       return;
     }
 
-    final controller = ref.read(adminProvider.notifier);
-    final result = initialDriver == null
-        ? controller.addDriver(
-            name: data.name,
-            phone: data.phone,
-            licenseNo: data.licenseNo,
-            boundVehicleId: data.boundVehicleId,
-          )
-        : controller.updateDriver(
-            initialDriver.copyWith(
-              name: data.name,
-              phone: data.phone,
-              licenseNo: data.licenseNo,
-              boundVehicleId: data.boundVehicleId,
-              clearBoundVehicle: data.boundVehicleId == null,
-            ),
-            expectedDriver: initialDriver,
-          );
+    final result = await ref
+        .read(adminProvider.notifier)
+        .saveDriver(
+          id: initialDriver?.id,
+          name: data.name,
+          phone: data.phone,
+          licenseNo: data.licenseNo,
+          boundVehicleId: data.boundVehicleId,
+        );
+    if (!context.mounted) {
+      return;
+    }
     _showSnack(context, result.message);
   }
 
-  void _deleteDriver(
+  Future<void> _deleteDriver(
     BuildContext context,
     WidgetRef ref,
     AdminDriverModel driver,
-  ) {
-    final result = ref.read(adminProvider.notifier).deleteDriver(driver.id);
+  ) async {
+    final result = await ref
+        .read(adminProvider.notifier)
+        .deleteDriver(driver.id);
+    if (!context.mounted) {
+      return;
+    }
     _showSnack(context, result.message);
   }
 }
@@ -574,13 +578,32 @@ class _AdminItemShell extends StatelessWidget {
   }
 }
 
-class _DispatchPanel extends ConsumerWidget {
+class _DispatchPanel extends ConsumerStatefulWidget {
   const _DispatchPanel({required this.state});
 
   final AdminState state;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_DispatchPanel> createState() => _DispatchPanelState();
+}
+
+class _DispatchPanelState extends ConsumerState<_DispatchPanel> {
+  bool _generating = false;
+
+  Future<void> _generate() async {
+    setState(() => _generating = true);
+    final result = await ref
+        .read(adminProvider.notifier)
+        .generateAiDispatchPlans();
+    if (mounted) {
+      setState(() => _generating = false);
+      _showSnack(context, result.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(20),
@@ -597,17 +620,9 @@ class _DispatchPanel extends ConsumerWidget {
                 ),
                 FilledButton.icon(
                   key: const Key('generate_ai_dispatch'),
-                  onPressed: () async {
-                    final result = await ref
-                        .read(adminProvider.notifier)
-                        .generateAiDispatchPlans();
-                    if (!context.mounted) {
-                      return;
-                    }
-                    _showSnack(context, result.message);
-                  },
+                  onPressed: _generating ? null : _generate,
                   icon: const Icon(Icons.auto_awesome_outlined),
-                  label: const Text('AI 生成方案'),
+                  label: Text(_generating ? '生成中…' : 'AI 生成方案'),
                 ),
               ],
             ),
@@ -908,15 +923,13 @@ class _TrackingPanel extends ConsumerWidget {
               children: [
                 Expanded(
                   child: _SectionTitle(
-                    title: '实时位置监控',
-                    subtitle: '地图展示在途车辆位置，点击标记查看车辆、司机和速度。',
+                    title: '车辆位置演示',
+                    subtitle: '展示司机上报的模拟位置。点击标记查看车辆信息。',
                   ),
                 ),
                 OutlinedButton.icon(
-                  key: const Key('simulate_admin_location_tick'),
-                  onPressed: () {
-                    ref.read(adminProvider.notifier).simulateLocationTick();
-                  },
+                  key: const Key('refresh_admin_locations'),
+                  onPressed: ref.read(adminProvider.notifier).refresh,
                   icon: const Icon(Icons.refresh),
                   label: const Text('刷新位置'),
                 ),
@@ -926,7 +939,7 @@ class _TrackingPanel extends ConsumerWidget {
             LayoutBuilder(
               builder: (context, constraints) {
                 final isWide = constraints.maxWidth >= 860;
-                final map = _MockMap(
+                final map = _TrackingMap(
                   state: state,
                   onSelectVehicle: (vehicleId) {
                     ref.read(adminProvider.notifier).selectVehicle(vehicleId);
@@ -953,8 +966,6 @@ class _TrackingPanel extends ConsumerWidget {
                 );
               },
             ),
-            const SizedBox(height: 14),
-            const _PassengerEtaPanel(),
           ],
         ),
       ),
@@ -962,8 +973,8 @@ class _TrackingPanel extends ConsumerWidget {
   }
 }
 
-class _MockMap extends StatelessWidget {
-  const _MockMap({required this.state, required this.onSelectVehicle});
+class _TrackingMap extends StatelessWidget {
+  const _TrackingMap({required this.state, required this.onSelectVehicle});
 
   final AdminState state;
   final ValueChanged<String> onSelectVehicle;
@@ -1146,109 +1157,6 @@ class _VehicleTrackingDetail extends StatelessWidget {
       ),
     );
   }
-}
-
-class _PassengerEtaPanel extends StatelessWidget {
-  const _PassengerEtaPanel();
-
-  static const _items = [
-    _PassengerEtaItem(
-      passengerName: '张同学',
-      pickupPoint: '南门学生公寓',
-      distanceKm: 1.2,
-      etaMinutes: 8,
-    ),
-    _PassengerEtaItem(
-      passengerName: '李老师',
-      pickupPoint: '图书馆广场',
-      distanceKm: 2.6,
-      etaMinutes: 14,
-    ),
-    _PassengerEtaItem(
-      passengerName: '周同学',
-      pickupPoint: '附属医院站',
-      distanceKm: 4.8,
-      etaMinutes: 23,
-    ),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: _softPanelDecoration(context),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '预约客户 ETA',
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '根据车辆位置估算预约客户与上车点的距离和到达时间。',
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 12),
-          ..._items.map((item) => _PassengerEtaTile(item: item)),
-        ],
-      ),
-    );
-  }
-}
-
-class _PassengerEtaTile extends StatelessWidget {
-  const _PassengerEtaTile({required this.item});
-
-  final _PassengerEtaItem item;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        children: [
-          const CircleAvatar(child: Icon(Icons.person_outline)),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.passengerName,
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-                Text(item.pickupPoint),
-              ],
-            ),
-          ),
-          Text(
-            '${item.distanceKm.toStringAsFixed(1)} km · 预计 ${item.etaMinutes} 分钟',
-            style: const TextStyle(fontWeight: FontWeight.w800),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PassengerEtaItem {
-  const _PassengerEtaItem({
-    required this.passengerName,
-    required this.pickupPoint,
-    required this.distanceKm,
-    required this.etaMinutes,
-  });
-
-  final String passengerName;
-  final String pickupPoint;
-  final double distanceKm;
-  final int etaMinutes;
 }
 
 class _DetailRow extends StatelessWidget {
@@ -1604,15 +1512,18 @@ class _ManualDispatchDialogState extends State<_ManualDispatchDialog> {
         .where(
           (vehicle) =>
               vehicle.status == VehicleStatus.idle &&
-              vehicle.seatCount >= widget.demand.passengerCount,
+              vehicle.seatCount >= widget.demand.requiredSeats,
         )
         .toList();
   }
 
   List<AdminDriverModel> get _availableDrivers {
+    final bound = widget.state.driverForVehicle(_vehicleId);
+    if (bound != null) {
+      return [bound];
+    }
     return widget.state.drivers.where((driver) {
-      return driver.boundVehicleId == null ||
-          driver.boundVehicleId == _vehicleId;
+      return driver.boundVehicleId == null;
     }).toList();
   }
 
@@ -1642,7 +1553,8 @@ class _ManualDispatchDialogState extends State<_ManualDispatchDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              '${widget.demand.passengerCount} 人 · ${_formatDateTime(widget.demand.departureTime)}',
+              '已预约 ${widget.demand.passengerCount} 人 · 至少 ${widget.demand.requiredSeats} 座\n'
+              '发车 ${_formatDateTime(widget.demand.departureTime)}',
             ),
             const SizedBox(height: 14),
             if (vehicles.isEmpty)
@@ -1796,7 +1708,9 @@ class _VehicleDialogState extends State<_VehicleDialog> {
               DropdownButtonFormField<VehicleStatus>(
                 initialValue: _status,
                 decoration: const InputDecoration(labelText: '车辆状态'),
-                items: VehicleStatus.values.map((status) {
+                items: [VehicleStatus.idle, VehicleStatus.maintenance].map((
+                  status,
+                ) {
                   return DropdownMenuItem<VehicleStatus>(
                     value: status,
                     child: Text(status.label),

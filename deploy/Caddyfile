@@ -1,0 +1,14 @@
+bus.example.com {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:18080
+	}
+
+	handle {
+		root * /srv/school-bus/web
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

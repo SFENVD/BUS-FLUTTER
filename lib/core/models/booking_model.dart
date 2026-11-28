@@ -13,7 +13,6 @@ enum BookingStatus {
 
 enum BookingPaymentStatus {
   unpaid('unpaid', '待支付'),
-  processing('processing', '支付中'),
   paid('paid', '已支付'),
   refunded('refunded', '已退款');
 
@@ -54,26 +53,4 @@ class BookingModel {
   bool get canPay =>
       status == BookingStatus.pending &&
       paymentStatus == BookingPaymentStatus.unpaid;
-
-  BookingModel copyWith({
-    BookingStatus? status,
-    DateTime? cancelledAt,
-    int? creditPenalty,
-    BookingPaymentStatus? paymentStatus,
-    PaymentMethod? paymentMethod,
-  }) {
-    return BookingModel(
-      id: id,
-      userId: userId,
-      tripId: tripId,
-      seatNo: seatNo,
-      status: status ?? this.status,
-      fare: fare,
-      createdAt: createdAt,
-      cancelledAt: cancelledAt ?? this.cancelledAt,
-      creditPenalty: creditPenalty ?? this.creditPenalty,
-      paymentStatus: paymentStatus ?? this.paymentStatus,
-      paymentMethod: paymentMethod ?? this.paymentMethod,
-    );
-  }
 }

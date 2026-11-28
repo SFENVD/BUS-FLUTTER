@@ -1,115 +1,84 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../features/auth/data/auth_repository.dart';
-import '../../features/auth/data/auth_state.dart';
-import '../../features/auth/data/mock_auth_repository.dart';
+import '../api/bus_api.dart';
 import '../models/app_mode.dart';
-import '../persistence/demo_persistence.dart';
-
-final mockAuthRepositoryProvider = Provider<MockAuthRepository>((ref) {
-  return MockAuthRepository(persistence: ref.read(demoPersistenceProvider));
-});
-
-final authRepositoryProvider = Provider<AuthRepository>((ref) {
-  return ref.watch(mockAuthRepositoryProvider);
-});
-
-final mockCredentialsProvider = Provider<List<MockCredential>>((ref) {
-  return MockAuthRepository.credentials;
-});
+import '../models/user_model.dart';
+import 'app_mode_provider.dart';
 
 final authControllerProvider = NotifierProvider<AuthController, AuthState>(
   AuthController.new,
 );
 
+class AuthState {
+  const AuthState({
+    required this.serverAddress,
+    this.user,
+    this.session,
+    this.isLoading = false,
+    this.errorMessage,
+  });
+
+  final String serverAddress;
+  final UserModel? user;
+  final ApiSession? session;
+  final bool isLoading;
+  final String? errorMessage;
+
+  bool get isAuthenticated => user != null && session != null;
+}
+
 class AuthController extends Notifier<AuthState> {
-  int _loginAttempt = 0;
+  int _attempt = 0;
 
   @override
-  AuthState build() {
-    final subscription = ref.read(demoPersistenceProvider).changes.listen((
-      key,
-    ) {
-      if (!ref.mounted) {
-        return;
-      }
-      if (key == '*') {
-        logout();
-        return;
-      }
-      if (key != 'scores') {
-        return;
-      }
-      final currentUser = state.user;
-      if (currentUser == null) {
-        return;
-      }
-      final user = ref.read(authRepositoryProvider).userById(currentUser.id);
-      if (user != null && user.creditScore != currentUser.creditScore) {
-        state = AuthState(
-          user: user,
-          isLoading: state.isLoading,
-          errorMessage: state.errorMessage,
-        );
-      }
-    });
-    ref.onDispose(() => unawaited(subscription.cancel()));
-    return const AuthState();
-  }
+  AuthState build() => AuthState(serverAddress: initialServerAddress);
 
-  Future<bool> login({
+  Future<void> login({
     required String phone,
     required String password,
     required AppMode mode,
+    required String serverAddress,
   }) async {
-    final attempt = ++_loginAttempt;
-    state = AuthState(user: state.user, isLoading: true);
-
+    final attempt = ++_attempt;
+    state = AuthState(serverAddress: serverAddress, isLoading: true);
     try {
-      final user = await ref
-          .read(authRepositoryProvider)
-          .login(phone: phone, password: password, mode: mode);
-      if (!_canFinishLogin(attempt)) {
-        return false;
+      final baseUri = serverUri(serverAddress);
+      final reply = await ref
+          .read(busApiProvider)
+          .request(
+            baseUri,
+            'login',
+            body: {
+              'phone': phone.trim(),
+              'password': password,
+              'role': mode.value,
+            },
+          );
+      if (!_canFinish(attempt, mode)) {
+        return;
       }
-      state = AuthState(user: user);
-      return true;
-    } on AuthException catch (error) {
-      if (!_canFinishLogin(attempt)) {
-        return false;
+      state = AuthState(
+        serverAddress: serverAddress,
+        user: UserModel.fromJson(reply['user'] as Json),
+        session: (baseUri: baseUri, token: reply['token'] as String),
+      );
+    } catch (error) {
+      if (_canFinish(attempt, mode)) {
+        state = AuthState(
+          serverAddress: serverAddress,
+          errorMessage: error is ApiException ? error.message : '登录响应格式错误',
+        );
       }
-      state = AuthState(errorMessage: error.message);
-      return false;
-    } catch (_) {
-      if (!_canFinishLogin(attempt)) {
-        return false;
-      }
-      state = const AuthState(errorMessage: '登录失败，请稍后重试');
-      return false;
     }
   }
+
+  bool _canFinish(int attempt, AppMode mode) =>
+      ref.mounted &&
+      attempt == _attempt &&
+      ref.read(appModeControllerProvider) == mode;
 
   void logout() {
-    _loginAttempt++;
-    unawaited(ref.read(authRepositoryProvider).logout());
-    state = const AuthState();
-  }
-
-  void adjustCreditScore(int delta) {
-    final user = state.user;
-    if (user == null) {
-      return;
-    }
-
-    final updatedUser = ref
-        .read(authRepositoryProvider)
-        .adjustCreditScore(user.id, delta);
-    state = AuthState(user: updatedUser);
-  }
-
-  bool _canFinishLogin(int attempt) {
-    return ref.mounted && attempt == _loginAttempt;
+    _attempt++;
+    state = AuthState(serverAddress: state.serverAddress);
   }
 }

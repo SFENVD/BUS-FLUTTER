@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/api/bus_api.dart';
+import '../../../core/api/workspace_provider.dart';
 import '../../../core/models/driver_task_model.dart';
 import '../../../core/models/location_update.dart';
 import '../../../core/providers/auth_provider.dart';
@@ -14,9 +16,8 @@ class DriverHomePage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final authState = ref.watch(authControllerProvider);
     final driverState = ref.watch(driverTaskProvider);
-    final user = authState.user;
+    final user = ref.watch(workspaceUserProvider);
 
     if (user == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -76,10 +77,7 @@ class DriverHomePage extends ConsumerWidget {
                     },
                   ),
                   const SizedBox(height: 28),
-                  _SectionTitle(
-                    title: '今日派车任务',
-                    subtitle: '查看路线、发车时间、乘客名单和上车点，发车后自动开启位置共享。',
-                  ),
+                  _SectionTitle(title: '今日派车任务', subtitle: '查看管理员确认的车次及其预约乘客。'),
                   const SizedBox(height: 12),
                   _TaskList(tasks: driverState.tasks),
                 ],
@@ -287,10 +285,10 @@ class _LocationPanel extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _SectionTitle(
-              title: '实时位置共享',
+              title: '模拟位置上报',
               subtitle: activeTask == null
-                  ? '点击任务卡片开始任务后开启位置上报。'
-                  : '${activeTask.tripNo} 正在共享位置，每 5 秒上报一次。',
+                  ? '开始任务后可以上报模拟位置。'
+                  : '车次 ${activeTask.tripNo} 的位置会显示在管理端。',
             ),
             const SizedBox(height: 16),
             Container(
@@ -316,11 +314,12 @@ class _LocationPanel extends ConsumerWidget {
                     key: const Key('simulate_location_report'),
                     onPressed: activeTask == null
                         ? null
-                        : () {
+                        : () => _runTaskAction(
+                            context,
                             ref
                                 .read(driverTaskProvider.notifier)
-                                .simulateNextLocationReport();
-                          },
+                                .simulateNextLocationReport(),
+                          ),
                     icon: const Icon(Icons.my_location_outlined),
                     label: const Text('立即上报位置'),
                   ),
@@ -331,7 +330,12 @@ class _LocationPanel extends ConsumerWidget {
                     key: const Key('complete_active_task'),
                     onPressed: activeTask == null
                         ? null
-                        : () => _completeTask(context, ref),
+                        : () => _runTaskAction(
+                            context,
+                            ref
+                                .read(driverTaskProvider.notifier)
+                                .completeActiveTask(),
+                          ),
                     icon: const Icon(Icons.flag_outlined),
                     label: const Text('到站完成'),
                   ),
@@ -343,9 +347,14 @@ class _LocationPanel extends ConsumerWidget {
       ),
     );
   }
+}
 
-  void _completeTask(BuildContext context, WidgetRef ref) {
-    final result = ref.read(driverTaskProvider.notifier).completeActiveTask();
+Future<void> _runTaskAction(
+  BuildContext context,
+  Future<ApiResult> action,
+) async {
+  final result = await action;
+  if (context.mounted) {
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(result.message)));
@@ -390,6 +399,9 @@ class _TaskList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (tasks.isEmpty) {
+      return const Text('暂无已确认的派车任务。');
+    }
     return Column(
       children: tasks.map((task) {
         return Padding(
@@ -515,14 +527,10 @@ class _TaskAction extends ConsumerWidget {
     if (isActive) {
       return FilledButton.icon(
         key: Key('finish_task_${task.id}'),
-        onPressed: () {
-          final result = ref
-              .read(driverTaskProvider.notifier)
-              .completeActiveTask();
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(result.message)));
-        },
+        onPressed: () => _runTaskAction(
+          context,
+          ref.read(driverTaskProvider.notifier).completeActiveTask(),
+        ),
         icon: const Icon(Icons.flag_outlined),
         label: const Text('到站完成'),
       );
@@ -531,17 +539,13 @@ class _TaskAction extends ConsumerWidget {
     return FilledButton.icon(
       key: Key('start_task_${task.id}'),
       onPressed: state.activeTaskId == null
-          ? () {
-              final result = ref
-                  .read(driverTaskProvider.notifier)
-                  .startTask(task.id);
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(SnackBar(content: Text(result.message)));
-            }
+          ? () => _runTaskAction(
+              context,
+              ref.read(driverTaskProvider.notifier).startTask(task.id),
+            )
           : null,
       icon: const Icon(Icons.play_arrow_outlined),
-      label: const Text('开始任务并共享位置'),
+      label: const Text('开始任务'),
     );
   }
 }

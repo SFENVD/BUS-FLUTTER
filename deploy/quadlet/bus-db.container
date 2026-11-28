@@ -1,0 +1,16 @@
+[Unit]
+Description=School bus PostgreSQL
+
+[Container]
+Image=docker.io/library/postgres:17-alpine
+ContainerName=bus-db
+Network=bus.network
+EnvironmentFile=%h/.config/school-bus/db.env
+Volume=bus-db.volume:/var/lib/postgresql/data
+
+[Service]
+Restart=on-failure
+TimeoutStartSec=300
+
+[Install]
+WantedBy=default.target

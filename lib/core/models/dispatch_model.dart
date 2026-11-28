@@ -15,6 +15,7 @@ class DispatchDemandModel {
     required this.origin,
     required this.destination,
     required this.passengerCount,
+    required this.requiredSeats,
     required this.departureTime,
     required this.status,
   });
@@ -24,20 +25,9 @@ class DispatchDemandModel {
   final String origin;
   final String destination;
   final int passengerCount;
+  final int requiredSeats;
   final DateTime departureTime;
   final DispatchDemandStatus status;
-
-  DispatchDemandModel copyWith({DispatchDemandStatus? status}) {
-    return DispatchDemandModel(
-      id: id,
-      routeName: routeName,
-      origin: origin,
-      destination: destination,
-      passengerCount: passengerCount,
-      departureTime: departureTime,
-      status: status ?? this.status,
-    );
-  }
 }
 
 class DispatchPlanModel {
@@ -64,19 +54,4 @@ class DispatchPlanModel {
   final double loadRate;
   final bool isAiGenerated;
   final bool isConfirmed;
-
-  DispatchPlanModel copyWith({bool? isConfirmed}) {
-    return DispatchPlanModel(
-      id: id,
-      demandId: demandId,
-      routeName: routeName,
-      vehicleId: vehicleId,
-      driverId: driverId,
-      passengerCount: passengerCount,
-      departureTime: departureTime,
-      loadRate: loadRate,
-      isAiGenerated: isAiGenerated,
-      isConfirmed: isConfirmed ?? this.isConfirmed,
-    );
-  }
 }

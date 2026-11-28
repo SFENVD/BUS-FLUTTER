@@ -5,6 +5,7 @@ import '../../features/admin/presentation/admin_home_page.dart';
 import '../../features/auth/presentation/login_page.dart';
 import '../../features/driver/presentation/driver_home_page.dart';
 import '../../features/passenger/presentation/passenger_home_page.dart';
+import '../../shared/widgets/workspace_gate.dart';
 import '../providers/app_mode_provider.dart';
 import '../providers/auth_provider.dart';
 import 'app_routes.dart';
@@ -42,15 +43,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: AppRoutes.passenger,
-        builder: (context, state) => const PassengerHomePage(),
+        builder: (context, state) =>
+            const WorkspaceGate(child: PassengerHomePage()),
       ),
       GoRoute(
         path: AppRoutes.driver,
-        builder: (context, state) => const DriverHomePage(),
+        builder: (context, state) =>
+            const WorkspaceGate(child: DriverHomePage()),
       ),
       GoRoute(
         path: AppRoutes.admin,
-        builder: (context, state) => const AdminHomePage(),
+        builder: (context, state) =>
+            const WorkspaceGate(child: AdminHomePage()),
       ),
     ],
   );
