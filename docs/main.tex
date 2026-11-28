@@ -55,7 +55,7 @@ Overleaf 主文件：\texttt{main.tex}\quad 编译器：XeLaTeX\par
 \pagenumbering{roman}
 \chapter*{摘要与阅读说明}
 \addcontentsline{toc}{chapter}{摘要与阅读说明}
-正文记录 2026 年 11 月 8 日的课程原型基线（提交 \texttt{08d640a}）。文中“当前实现”及运行、测试和发布命令均对应该版本。仓库后续接入了 PostgreSQL、服务端 DeepSeek 和 Caddy，最新部署参数见仓库的 \pathcode{docs/deploy.md}。
+正文记录 2026 年 11 月 8 日的课程原型基线（提交 \texttt{08d640a}）。文中“当前实现”及运行、测试和发布命令均对应该版本。仓库现以容器内的 JSON 文件保存演示数据，由服务端调用 DeepSeek，Caddy 提供 Web 与 API 入口。部署参数见 \pathcode{docs/deploy.md}。
 
 校车管理系统面向学生、教职工、司机及校园运营管理人员，采用一个 Flutter 工程提供普通用户、司机、后台管理三类入口。应用以 Mock 样例初始化 Riverpod 状态，演示预约选座、模拟支付、取消扣分、司机任务与模拟定位、车辆司机维护、调度建议确认、位置展示和统计看板。2026 年 11 月修订增加网页 localStorage 保存和同源标签页同步，刷新后可恢复业务数据；原生平台仍使用会话内存。认证会话和密码不保存，当前没有真实后端或跨设备同步。
 

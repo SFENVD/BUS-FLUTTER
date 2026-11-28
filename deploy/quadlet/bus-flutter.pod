@@ -1,5 +1,5 @@
 [Unit]
-Description=bus-flutter API and PostgreSQL pod
+Description=bus-flutter API pod
 
 [Pod]
 PodName=bus-flutter

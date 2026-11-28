@@ -1,15 +1,14 @@
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from secrets import compare_digest, token_urlsafe
 import os
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
-from psycopg.errors import UniqueViolation
-
 import operations as ops
-from db import connect, initialize
 from deepseek import generate_assignments
-from views import USER_FIELDS, admin_workspace, driver_workspace, passenger_workspace
+from store import initialize, now, store
+from views import admin_workspace, driver_workspace, passenger_workspace, public_user
 
 
 @asynccontextmanager
@@ -43,15 +42,16 @@ class Credentials(BaseModel):
     role: str
 
 
-def session_user(db, authorization):
+def session_user(data, authorization):
     scheme, _, token = (authorization or "").partition(" ")
     if scheme.lower() != "bearer" or not token:
         raise HTTPException(401, "请重新登录")
-    user = db.execute(
-        f"SELECT {USER_FIELDS} FROM users WHERE id = "
-        "(SELECT user_id FROM sessions WHERE token = %s AND expires_at > now())",
-        (token,),
-    ).fetchone()
+    session = data["sessions"].get(token)
+    user = (
+        data["users"].get(session["userId"])
+        if session and session["expiresAt"] > now().isoformat()
+        else None
+    )
     if not user:
         raise HTTPException(401, "登录已失效，请重新登录")
     return user
@@ -59,9 +59,8 @@ def session_user(db, authorization):
 
 @app.get("/api/health")
 def health():
-    with connect() as db:
-        db.execute("SELECT 1")
-    return {"status": "ok"}
+    with store():
+        return {"status": "ok"}
 
 
 @app.post("/api/login")
@@ -69,43 +68,49 @@ def login(credentials: Credentials):
     password = os.getenv("DEMO_PASSWORD", "123456")
     if not compare_digest(credentials.password.encode(), password.encode()):
         raise HTTPException(401, "手机号、密码或入口不匹配")
-    with connect() as db:
-        user = db.execute(
-            f"SELECT {USER_FIELDS} FROM users WHERE phone = %s AND role = %s",
-            (credentials.phone.strip(), credentials.role),
-        ).fetchone()
+    with store(write=True) as data:
+        phone = credentials.phone.strip()
+        user = next(
+            (row for row in data["users"].values()
+             if row["phone"] == phone and row["role"] == credentials.role),
+            None,
+        )
         if not user:
             raise HTTPException(401, "手机号、密码或入口不匹配")
         token = token_urlsafe(32)
-        db.execute("DELETE FROM sessions WHERE expires_at <= now()")
-        db.execute("INSERT INTO sessions (token,user_id) VALUES (%s,%s)", (token, user["id"]))
-    return {"user": user, "token": token}
+        signed_in_at = now()
+        cutoff = signed_in_at.isoformat()
+        data["sessions"] = {
+            key: value for key, value in data["sessions"].items() if value["expiresAt"] > cutoff
+        }
+        data["sessions"][token] = {
+            "userId": user["id"], "expiresAt": (signed_in_at + timedelta(hours=12)).isoformat(),
+        }
+    return {"user": public_user(user), "token": token}
 
 
 @app.get("/api/workspace")
 def workspace(authorization: str | None = Header(default=None)):
-    with connect() as db:
-        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        user = session_user(db, authorization)
+    with store() as data:
+        user = session_user(data, authorization)
         if user["role"] == "admin":
-            state = admin_workspace(db)
+            state = admin_workspace(data)
         elif user["role"] == "driver":
-            state = driver_workspace(db, user["id"])
+            state = driver_workspace(data, user["id"])
         else:
-            state = passenger_workspace(db, user["id"])
-        return {"user": user, **state}
+            state = passenger_workspace(data, user["id"])
+        return {"user": public_user(user), **state}
 
 
 @app.post("/api/actions/dispatch-ai")
 def ai_dispatch(authorization: str | None = Header(default=None)):
-    with connect() as db:
-        ops.require(session_user(db, authorization)["role"] == "admin", "请使用管理端账号", 403)
-        demands, candidates = ops.ai_input(db)
+    with store() as data:
+        ops.require(session_user(data, authorization)["role"] == "admin", "请使用管理端账号", 403)
+        demands, candidates = ops.ai_input(data)
     assignments = generate_assignments(demands, candidates)
-    with connect() as db:
-        db.execute("SELECT pg_advisory_xact_lock(71701)")
-        ops.require(session_user(db, authorization)["role"] == "admin", "请使用管理端账号", 403)
-        message = ops.save_ai_plans(db, assignments, demands, candidates)
+    with store(write=True) as data:
+        ops.require(session_user(data, authorization)["role"] == "admin", "请使用管理端账号", 403)
+        message = ops.save_ai_plans(data, assignments, demands, candidates)
     return {"message": message}
 
 
@@ -115,12 +120,8 @@ def mutate(action: str, body: dict, authorization: str | None = Header(default=N
     if not route:
         raise HTTPException(404, "未知操作")
     role, handler = route
-    try:
-        with connect() as db:
-            db.execute("SELECT pg_advisory_xact_lock(71701)")
-            user = session_user(db, authorization)
-            ops.require(user["role"] == role, "当前角色无法执行此操作", 403)
-            message = handler(db, user, body)
-    except UniqueViolation as error:
-        raise HTTPException(409, "手机号、车牌、座位或车辆绑定已被使用") from error
+    with store(write=True) as data:
+        user = session_user(data, authorization)
+        ops.require(user["role"] == role, "当前角色无法执行此操作", 403)
+        message = handler(data, user, body)
     return {"message": message}

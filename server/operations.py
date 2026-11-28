@@ -1,9 +1,9 @@
-from datetime import datetime, timezone
+from datetime import datetime
 
 from fastapi import HTTPException
 
-from db import new_id, notify
-from views import BOOKINGS_COUNT, pending_demands
+from store import active_bookings, is_bookable, new_id, now
+from views import pending_demands
 
 
 def require(condition, detail, status=409):
@@ -23,301 +23,296 @@ def integer(body, key, maximum):
     return value
 
 
-def book(db, user, body):
+def notify(data, user_id, title, message, kind):
+    data["notifications"].append(dict(
+        id=new_id(), userId=user_id, title=title, message=message, type=kind,
+        createdAt=now().isoformat(), isRead=False,
+    ))
+
+
+def book(data, user, body):
     trip_id = text(body, "tripId")
-    trip = db.execute(
-        "SELECT * FROM trips WHERE id = %s AND status = 'scheduled' AND departure_time > now()",
-        (trip_id,),
-    ).fetchone()
-    require(trip, "该车次已停止预约")
-    seat = integer(body, "seatNo", trip["total_seats"])
-    conflict = db.execute(
-        "SELECT user_id FROM bookings WHERE trip_id = %s AND status = 'pending' "
-        "AND (user_id = %s OR seat_no = %s)",
-        (trip_id, user["id"], seat),
-    ).fetchone()
-    require(not conflict, "此车次已预约或座位已被占用，请刷新后选择")
-    db.execute(
-        "INSERT INTO bookings (id, user_id, trip_id, seat_no, fare) VALUES (%s,%s,%s,%s,%s)",
-        (new_id(), user["id"], trip_id, seat, trip["fare"]),
+    trip = data["trips"].get(trip_id)
+    require(is_bookable(trip, now().isoformat()), "该车次已停止预约")
+    seat = integer(body, "seatNo", trip["totalSeats"])
+    conflict = any(
+        booking["userId"] == user["id"] or booking["seatNo"] == seat
+        for booking in active_bookings(data, trip_id)
     )
-    notify(db, user["id"], "预约成功", f"{trip['route_name']} · {seat} 座", "booking")
+    require(not conflict, "此车次已预约或座位已被占用，请刷新后选择")
+
+    booking_id = new_id()
+    data["bookings"][booking_id] = dict(
+        id=booking_id, userId=user["id"], tripId=trip_id, seatNo=seat, fare=trip["fare"],
+        status="pending", paymentStatus="unpaid", paymentMethod=None,
+        createdAt=now().isoformat(), cancelledAt=None, creditPenalty=0,
+    )
+    notify(data, user["id"], "预约成功", f"{trip['routeName']} · {seat} 座", "booking")
     return "预约成功，订单已生成"
 
 
-def open_booking(db, user, body):
-    booking = db.execute(
-        """
-        SELECT b.*, t.departure_time, t.route_name, t.status AS trip_status
-        FROM bookings b JOIN trips t ON b.trip_id = t.id
-        WHERE b.id = %s AND b.user_id = %s
-        """,
-        (text(body, "bookingId"), user["id"]),
-    ).fetchone()
-    require(booking and booking["status"] == "pending"
-            and booking["trip_status"] == "scheduled"
-            and booking["departure_time"] > datetime.now(timezone.utc),
-            "该车次已停止办理此预约")
-    return booking
+def open_booking(data, user, body):
+    booking = data["bookings"].get(text(body, "bookingId"))
+    require(
+        booking and booking["userId"] == user["id"] and booking["status"] == "pending",
+        "该车次已停止办理此预约",
+    )
+    trip = data["trips"][booking["tripId"]]
+    require(is_bookable(trip, now().isoformat()), "该车次已停止办理此预约")
+    return booking, trip
 
 
-def pay(db, user, body):
-    booking = open_booking(db, user, body)
-    require(booking["payment_status"] == "unpaid", "该预约已经支付")
+def pay(data, user, body):
+    booking, trip = open_booking(data, user, body)
+    require(booking["paymentStatus"] == "unpaid", "该预约已经支付")
     method = text(body, "method")
     require(method in ("wechat", "alipay"), "请选择支付方式", 400)
-    db.execute(
-        "UPDATE bookings SET payment_status = 'paid', payment_method = %s WHERE id = %s",
-        (method, booking["id"]),
-    )
-    notify(db, user["id"], "模拟支付成功", booking["route_name"], "payment")
+    booking.update(paymentStatus="paid", paymentMethod=method)
+    notify(data, user["id"], "模拟支付成功", trip["routeName"], "payment")
     return "模拟支付成功"
 
 
-def cancel(db, user, body):
-    booking = open_booking(db, user, body)
-    minutes = int((booking["departure_time"] - datetime.now(timezone.utc)).total_seconds() / 60)
+def cancel(data, user, body):
+    booking, trip = open_booking(data, user, body)
+    cancelled = now()
+    minutes = int((datetime.fromisoformat(trip["departureTime"]) - cancelled).total_seconds() / 60)
     penalty = 5 if minutes <= 120 else 2
-    db.execute(
-        """
-        UPDATE bookings SET status = 'cancelled', cancelled_at = now(), credit_penalty = %s,
-                            payment_status = CASE WHEN payment_status = 'paid'
-                                THEN 'refunded' ELSE payment_status END
-        WHERE id = %s
-        """,
-        (penalty, booking["id"]),
-    )
-    db.execute("UPDATE users SET credit_score = greatest(credit_score - %s, 0) WHERE id = %s",
-               (penalty, user["id"]))
+    booking.update(status="cancelled", cancelledAt=cancelled.isoformat(), creditPenalty=penalty)
+    if booking["paymentStatus"] == "paid":
+        booking["paymentStatus"] = "refunded"
+    user["creditScore"] = max(user["creditScore"] - penalty, 0)
     message = f"预约已取消，扣减信用分 {penalty} 分"
-    notify(db, user["id"], "预约已取消", f"{booking['route_name']} · {message}", "credit")
+    notify(data, user["id"], "预约已取消", f"{trip['routeName']} · {message}", "credit")
     return message
 
 
-def mark_read(db, user, _):
-    db.execute("UPDATE notifications SET is_read = true WHERE user_id = %s AND NOT is_read",
-               (user["id"],))
+def mark_read(data, user, _):
+    for notification in data["notifications"]:
+        if notification["userId"] == user["id"]:
+            notification["isRead"] = True
     return "通知已读"
 
 
-def save_vehicle(db, _, body):
-    vehicle_id = body.get("id")
-    plate = text(body, "plateNo")
-    model = text(body, "model")
-    seats = integer(body, "seatCount", 300)
-    status = text(body, "status")
+def save_vehicle(data, _, body):
+    vehicles = data["vehicles"]
+    vehicle_id = text(body, "id") if body.get("id") else new_id()
+    plate, model = text(body, "plateNo"), text(body, "model")
+    seats, status = integer(body, "seatCount", 300), text(body, "status")
     require(status in ("idle", "maintenance"), "车辆运行状态由调度和任务自动更新", 400)
-    if vehicle_id:
-        saved = db.execute(
-            "UPDATE vehicles SET plate_no=%s, model=%s, seat_count=%s, status=%s "
-            "WHERE id=%s AND status <> 'running'",
-            (plate, model, seats, status, vehicle_id),
-        )
-        require(saved.rowcount, "车辆不存在或正在执行调度")
-    else:
-        db.execute("INSERT INTO vehicles VALUES (%s,%s,%s,%s,%s)",
-                   (new_id(), plate, model, seats, status))
+    if body.get("id"):
+        current = vehicles.get(vehicle_id)
+        require(current and current["status"] != "running", "车辆不存在或正在执行调度")
+    require(
+        all(row["plateNo"] != plate or row["id"] == vehicle_id for row in vehicles.values()),
+        "车牌已被使用",
+    )
+    vehicles[vehicle_id] = dict(id=vehicle_id, plateNo=plate, model=model, seatCount=seats, status=status)
     return "车辆已保存"
 
 
-def delete_vehicle(db, _, body):
-    result = db.execute(
-        "DELETE FROM vehicles v WHERE id = %s AND status <> 'running' "
-        "AND NOT EXISTS (SELECT 1 FROM trips t WHERE t.vehicle_id = v.id)",
-        (text(body, "id"),),
+def delete_vehicle(data, _, body):
+    vehicle_id = text(body, "id")
+    vehicle = data["vehicles"].get(vehicle_id)
+    require(
+        vehicle and vehicle["status"] != "running"
+        and all(trip["vehicleId"] != vehicle_id for trip in data["trips"].values()),
+        "只能删除未关联车次的车辆",
     )
-    require(result.rowcount, "只能删除未关联车次的车辆")
+    del data["vehicles"][vehicle_id]
+    for user in data["users"].values():
+        if user.get("boundVehicleId") == vehicle_id:
+            user["boundVehicleId"] = None
+    data["plans"] = {
+        key: plan for key, plan in data["plans"].items() if plan["vehicleId"] != vehicle_id
+    }
     return "车辆已删除"
 
 
-def save_driver(db, _, body):
-    driver_id = body.get("id")
-    vehicle_id = body.get("vehicleId")
+def driver_busy(data, driver_id):
+    return any(
+        trip["driverId"] == driver_id and trip["status"] in ("scheduled", "running")
+        for trip in data["trips"].values()
+    )
+
+
+def save_driver(data, _, body):
+    users = data["users"]
     name, phone, license_no = (text(body, key) for key in ("name", "phone", "licenseNo"))
     require(len(phone) == 11 and phone.isascii() and phone.isdigit(), "请输入 11 位手机号", 400)
-    if vehicle_id:
-        vehicle = db.execute("SELECT status FROM vehicles WHERE id=%s", (vehicle_id,)).fetchone()
-        require(vehicle and vehicle["status"] == "idle", "请选择空闲车辆")
-    if driver_id:
-        current = db.execute(
-            """
-            SELECT d.id FROM drivers d WHERE d.id = %s AND NOT EXISTS (
-                SELECT 1 FROM trips t WHERE t.driver_id = d.id AND t.status IN ('scheduled','running')
-            )
-            """,
-            (driver_id,),
-        ).fetchone()
-        require(current, "司机不存在或已被调度")
-        db.execute("UPDATE users SET name=%s, phone=%s WHERE id=%s", (name, phone, driver_id))
-        db.execute("UPDATE drivers SET license_no=%s, vehicle_id=%s WHERE id=%s",
-                   (license_no, vehicle_id, driver_id))
+    vehicle_id = text(body, "vehicleId") if body.get("vehicleId") else None
+    if body.get("id"):
+        driver_id = text(body, "id")
+        user = users.get(driver_id)
+        require(user and user["role"] == "driver" and not driver_busy(data, driver_id), "司机不存在或已被调度")
     else:
         driver_id = new_id()
-        db.execute("INSERT INTO users (id,name,phone,role) VALUES (%s,%s,%s,'driver')",
-                   (driver_id, name, phone))
-        db.execute("INSERT INTO drivers (id,license_no,vehicle_id) VALUES (%s,%s,%s)",
-                   (driver_id, license_no, vehicle_id))
+        user = dict(id=driver_id, role="driver", creditScore=96)
+    require(all(row["phone"] != phone or row["id"] == driver_id for row in users.values()), "手机号已被使用")
+    if vehicle_id:
+        vehicle = data["vehicles"].get(vehicle_id)
+        require(vehicle and vehicle["status"] == "idle", "请选择空闲车辆")
+        require(
+            all(row.get("boundVehicleId") != vehicle_id or row["id"] == driver_id for row in users.values()),
+            "车辆已绑定其他司机",
+        )
+    user.update(name=name, phone=phone, licenseNo=license_no, boundVehicleId=vehicle_id)
+    users[driver_id] = user
     return "司机已保存"
 
 
-def delete_driver(db, _, body):
-    deleted = db.execute(
-        "DELETE FROM users u WHERE id = %s AND role = 'driver' "
-        "AND NOT EXISTS (SELECT 1 FROM trips t WHERE t.driver_id = u.id)",
-        (text(body, "id"),),
+def delete_driver(data, _, body):
+    driver_id = text(body, "id")
+    user = data["users"].get(driver_id)
+    require(
+        user and user["role"] == "driver"
+        and all(trip["driverId"] != driver_id for trip in data["trips"].values()),
+        "只能删除未关联车次的司机",
     )
-    require(deleted.rowcount, "只能删除未关联车次的司机")
+    del data["users"][driver_id]
+    data["sessions"] = {
+        key: session for key, session in data["sessions"].items() if session["userId"] != driver_id
+    }
+    data["plans"] = {
+        key: plan for key, plan in data["plans"].items() if plan["driverId"] != driver_id
+    }
     return "司机已删除"
 
 
-def assignment(db, trip_id, vehicle_id, driver_id, ai=False):
-    trip = db.execute(
-        f"""
-        SELECT t.*, ({BOOKINGS_COUNT}) AS passenger_count
-        FROM trips t WHERE t.id = %s AND t.status = 'scheduled'
-          AND t.vehicle_id IS NULL AND t.departure_time > now()
-        """,
-        (trip_id,),
-    ).fetchone()
-    require(trip, "车次已分配或已过期")
-    pair = db.execute(
-        """
-        SELECT v.seat_count, d.vehicle_id FROM vehicles v CROSS JOIN drivers d
-        WHERE v.id = %s AND d.id = %s AND v.status = 'idle'
-          AND (d.vehicle_id IS NULL OR d.vehicle_id = v.id)
-          AND NOT EXISTS (SELECT 1 FROM drivers x WHERE x.vehicle_id = v.id AND x.id <> d.id)
-          AND NOT EXISTS (
-              SELECT 1 FROM trips t
-              WHERE t.driver_id = d.id AND t.status IN ('scheduled','running')
-          )
-        """,
-        (vehicle_id, driver_id),
-    ).fetchone()
-    require(pair and (not ai or pair["vehicle_id"] == vehicle_id), "车辆或司机不可用")
-    require(pair["seat_count"] >= trip["total_seats"], "车辆座位数低于车次售座容量")
-    return trip
+def assignment(data, trip_id, vehicle_id, driver_id, *, ai=False):
+    trip = data["trips"].get(trip_id)
+    require(is_bookable(trip, now().isoformat()) and trip["vehicleId"] is None, "车次已分配或已过期")
+    vehicle = data["vehicles"].get(vehicle_id)
+    driver = data["users"].get(driver_id)
+    require(
+        vehicle and vehicle["status"] == "idle" and driver and driver["role"] == "driver"
+        and not driver_busy(data, driver_id),
+        "车辆或司机不可用",
+    )
+    bound_vehicle = driver["boundVehicleId"]
+    require(
+        (bound_vehicle == vehicle_id or (not ai and bound_vehicle is None))
+        and all(row.get("boundVehicleId") != vehicle_id or row["id"] == driver_id
+                for row in data["users"].values()),
+        "车辆与司机绑定不匹配",
+    )
+    require(vehicle["seatCount"] >= trip["totalSeats"], "车辆座位数低于车次售座容量")
+    return len(active_bookings(data, trip_id))
 
 
-def insert_plan(db, trip, vehicle_id, driver_id, ai):
-    db.execute("DELETE FROM dispatch_plans WHERE trip_id = %s AND NOT is_confirmed", (trip["id"],))
-    db.execute(
-        """
-        INSERT INTO dispatch_plans
-            (id,trip_id,vehicle_id,driver_id,passenger_count,is_ai_generated)
-        VALUES (%s,%s,%s,%s,%s,%s)
-        """,
-        (new_id(), trip["id"], vehicle_id, driver_id, trip["passenger_count"], ai),
+def insert_plan(data, trip_id, vehicle_id, driver_id, passenger_count, *, ai):
+    plans = data["plans"]
+    for key in tuple(plans):
+        if plans[key]["tripId"] == trip_id and not plans[key]["isConfirmed"]:
+            del plans[key]
+    plan_id = new_id()
+    plans[plan_id] = dict(
+        id=plan_id, tripId=trip_id, vehicleId=vehicle_id, driverId=driver_id,
+        passengerCount=passenger_count, isAiGenerated=ai, isConfirmed=False,
     )
 
 
-def manual_plan(db, _, body):
-    vehicle_id, driver_id = text(body, "vehicleId"), text(body, "driverId")
-    trip = assignment(db, text(body, "tripId"), vehicle_id, driver_id)
-    insert_plan(db, trip, vehicle_id, driver_id, False)
+def manual_plan(data, _, body):
+    trip_id, vehicle_id, driver_id = (text(body, key) for key in ("tripId", "vehicleId", "driverId"))
+    count = assignment(data, trip_id, vehicle_id, driver_id)
+    insert_plan(data, trip_id, vehicle_id, driver_id, count, ai=False)
     return "调度方案已生成"
 
 
-def confirm_plan(db, _, body):
-    plan = db.execute(
-        "SELECT * FROM dispatch_plans WHERE id = %s AND NOT is_confirmed",
-        (text(body, "id"),),
-    ).fetchone()
-    require(plan, "待确认方案不存在")
-    vehicle_id, driver_id = plan["vehicle_id"], plan["driver_id"]
-    trip = assignment(db, plan["trip_id"], vehicle_id, driver_id, plan["is_ai_generated"])
-    require(trip["passenger_count"] == plan["passenger_count"], "预约人数已变化，请重新生成方案")
-    db.execute("UPDATE drivers SET vehicle_id = %s WHERE id = %s", (vehicle_id, driver_id))
-    db.execute("UPDATE trips SET vehicle_id = %s, driver_id = %s WHERE id = %s",
-               (vehicle_id, driver_id, trip["id"]))
-    db.execute("UPDATE vehicles SET status = 'running' WHERE id = %s", (vehicle_id,))
-    db.execute("UPDATE dispatch_plans SET is_confirmed = true WHERE id = %s", (plan["id"],))
+def confirm_plan(data, _, body):
+    plan = data["plans"].get(text(body, "id"))
+    require(plan and not plan["isConfirmed"], "待确认方案不存在")
+    trip_id, vehicle_id, driver_id = (plan[key] for key in ("tripId", "vehicleId", "driverId"))
+    count = assignment(data, trip_id, vehicle_id, driver_id, ai=plan["isAiGenerated"])
+    require(count == plan["passengerCount"], "预约人数已变化，请重新生成方案")
+    data["users"][driver_id]["boundVehicleId"] = vehicle_id
+    data["trips"][trip_id].update(vehicleId=vehicle_id, driverId=driver_id)
+    data["vehicles"][vehicle_id]["status"] = "running"
+    plan["isConfirmed"] = True
     return "调度已生效，司机可以查看任务"
 
 
-def ai_input(db):
-    demands = pending_demands(db, min_passengers=1)
-    candidates = db.execute(
-        """
-        SELECT d.id AS "driverId", v.id AS "vehicleId", v.seat_count AS "seatCount"
-        FROM vehicles v JOIN drivers d ON d.vehicle_id = v.id
-        WHERE v.status = 'idle' AND NOT EXISTS (
-            SELECT 1 FROM trips t WHERE t.driver_id = d.id AND t.status IN ('scheduled','running')
-        )
-        ORDER BY v.id
-        """
-    ).fetchall()
+def ai_input(data):
+    demands = [demand for demand in pending_demands(data) if demand["passengerCount"]]
     require(demands, "请先为待调度车次创建乘客预约")
+    candidates = []
+    for user in data["users"].values():
+        vehicle = data["vehicles"].get(user.get("boundVehicleId"))
+        if vehicle and vehicle["status"] == "idle" and not driver_busy(data, user["id"]):
+            candidates.append(dict(driverId=user["id"], vehicleId=vehicle["id"], seatCount=vehicle["seatCount"]))
     require(candidates, "没有空闲且已绑定司机的车辆")
     return [
-        {
-            "tripId": demand["id"],
-            "departureTime": demand["departureTime"].isoformat(),
-            "passengerCount": demand["passengerCount"],
-            "requiredSeats": demand["requiredSeats"],
-        }
-        for demand in demands
+        dict(
+            tripId=row["id"], departureTime=row["departureTime"],
+            passengerCount=row["passengerCount"], requiredSeats=row["requiredSeats"],
+        )
+        for row in demands
     ], candidates
 
 
-def save_ai_plans(db, answer, demands, candidates):
+def save_ai_plans(data, answer, demands, candidates):
     demand_by_id = {item["tripId"]: item for item in demands}
     permitted_pairs = {(item["vehicleId"], item["driverId"]) for item in candidates}
-    used_trips, used_vehicles, used_drivers = set(), set(), set()
+    trips, vehicles, drivers = set(), set(), set()
     plans = []
     for item in answer:
         trip_id, vehicle_id, driver_id = (item[key] for key in ("tripId", "vehicleId", "driverId"))
-        require(trip_id in demand_by_id and (vehicle_id, driver_id) in permitted_pairs
-                and trip_id not in used_trips and vehicle_id not in used_vehicles
-                and driver_id not in used_drivers, "DeepSeek 返回了未知或重复的车次、车辆或司机", 502)
-        trip = assignment(db, trip_id, vehicle_id, driver_id, ai=True)
-        require(trip["passenger_count"] == demand_by_id[trip_id]["passengerCount"],
-                "预约人数已变化，请重新生成方案")
-        used_trips.add(trip_id)
-        used_vehicles.add(vehicle_id)
-        used_drivers.add(driver_id)
-        plans.append((trip, vehicle_id, driver_id))
+        require(
+            trip_id in demand_by_id and (vehicle_id, driver_id) in permitted_pairs
+            and trip_id not in trips and vehicle_id not in vehicles and driver_id not in drivers,
+            "DeepSeek 返回了未知或重复的车次、车辆或司机", 502,
+        )
+        count = assignment(data, trip_id, vehicle_id, driver_id, ai=True)
+        require(count == demand_by_id[trip_id]["passengerCount"], "预约人数已变化，请重新生成方案")
+        trips.add(trip_id)
+        vehicles.add(vehicle_id)
+        drivers.add(driver_id)
+        plans.append((trip_id, vehicle_id, driver_id, count))
     require(plans, "DeepSeek 未找到可分配的车次")
-    db.execute("DELETE FROM dispatch_plans WHERE is_ai_generated AND NOT is_confirmed")
-    for trip, vehicle_id, driver_id in plans:
-        insert_plan(db, trip, vehicle_id, driver_id, True)
+    data["plans"] = {
+        key: plan for key, plan in data["plans"].items()
+        if plan["isConfirmed"] or not plan["isAiGenerated"]
+    }
+    for trip_id, vehicle_id, driver_id, count in plans:
+        insert_plan(data, trip_id, vehicle_id, driver_id, count, ai=True)
     return f"DeepSeek 已生成 {len(plans)} 条待确认方案"
 
 
-def record_position(db, trip_id):
-    last = db.execute("SELECT lat,lng FROM locations WHERE trip_id = %s ORDER BY id DESC LIMIT 1",
-                      (trip_id,)).fetchone()
+def record_position(data, trip_id):
+    last = next((row for row in reversed(data["locations"]) if row["tripId"] == trip_id), None)
     lat, lng = (last["lat"] + 0.0018, last["lng"] + 0.0012) if last else (31.2304, 121.4737)
-    db.execute("INSERT INTO locations (trip_id,lat,lng,speed) VALUES (%s,%s,%s,24)",
-               (trip_id, lat, lng))
+    data["locations"].append(dict(tripId=trip_id, lat=lat, lng=lng, speed=24, timestamp=now().isoformat()))
 
 
-def start_trip(db, user, body):
-    trip = db.execute(
-        "UPDATE trips SET status='running', started_at=now() "
-        "WHERE id=%s AND driver_id=%s AND status='scheduled' RETURNING id",
-        (text(body, "id"), user["id"]),
-    ).fetchone()
-    require(trip, "该任务无法开始")
-    record_position(db, trip["id"])
+def start_trip(data, user, body):
+    trip = data["trips"].get(text(body, "id"))
+    require(
+        trip and trip["driverId"] == user["id"] and trip["status"] == "scheduled",
+        "该任务无法开始",
+    )
+    trip.update(status="running", startedAt=now().isoformat())
+    record_position(data, trip["id"])
     return "已开始任务"
 
 
-def complete_trip(db, user, _):
-    trip = db.execute(
-        "UPDATE trips SET status='completed', completed_at=now() "
-        "WHERE driver_id=%s AND status='running' RETURNING id, vehicle_id",
-        (user["id"],),
-    ).fetchone()
+def running_trip(data, user):
+    trip = next(
+        (row for row in data["trips"].values()
+         if row["driverId"] == user["id"] and row["status"] == "running"),
+        None,
+    )
     require(trip, "当前没有进行中任务")
-    db.execute("UPDATE vehicles SET status='idle' WHERE id=%s", (trip["vehicle_id"],))
-    db.execute("UPDATE bookings SET status='completed' WHERE trip_id=%s AND status='pending'",
-               (trip["id"],))
+    return trip
+
+
+def complete_trip(data, user, _):
+    trip = running_trip(data, user)
+    trip.update(status="completed", completedAt=now().isoformat())
+    data["vehicles"][trip["vehicleId"]]["status"] = "idle"
+    for booking in active_bookings(data, trip["id"]):
+        booking["status"] = "completed"
     return "任务已完成"
 
 
-def simulate_location(db, user, _):
-    trip = db.execute("SELECT id FROM trips WHERE driver_id=%s AND status='running'",
-                      (user["id"],)).fetchone()
-    require(trip, "当前没有进行中任务")
-    record_position(db, trip["id"])
+def simulate_location(data, user, _):
+    record_position(data, running_trip(data, user)["id"])
     return "模拟位置已上报"

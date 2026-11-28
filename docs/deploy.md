@@ -1,17 +1,6 @@
 # 部署参考
 
-API 和 PostgreSQL 作为两个容器运行在同一个 `bus-flutter` Pod，由 `bus-flutter-pod.service` 管理。Pod 将 API 的 `8000/tcp` 映射到宿主机 `127.0.0.1:18080`。两个容器的环境文件位于 `~/.config/bus-flutter/`。[Pod Quadlet](../deploy/quadlet/bus-flutter.pod)
-
-## PostgreSQL
-
-| 项目 | 配置 |
-| --- | --- |
-| 镜像示例 | `docker.io/library/postgres:17-alpine` |
-| 容器内端口 | `5432/tcp` |
-| 数据目录 | `/var/lib/postgresql/data` |
-| 容器初始化变量 | `POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD` |
-
-数据默认保存在 `bus-flutter-postgres` 卷。已有数据库卷可通过 `bus-db.container` 的 `Volume=` 接入。API 启动时执行建表语句并初始化演示数据，连接角色需要在目标 schema 创建表和读写数据的权限。[建表 SQL](../server/schema.sql) · [数据库 Quadlet](../deploy/quadlet/bus-db.container) · [数据库环境示例](../deploy/db.env.example)
+`bus-flutter-pod.service` 管理单个 API 容器。Pod 将 API 的 `8000/tcp` 映射到宿主机 `127.0.0.1:18080`。[Pod Quadlet](../deploy/quadlet/bus-flutter.pod)
 
 ## API
 
@@ -21,14 +10,9 @@ API 和 PostgreSQL 作为两个容器运行在同一个 `bus-flutter` Pod，由 
 podman build -f deploy/Containerfile -t localhost/bus-flutter-api:latest server/
 ```
 
-| 环境变量 | 值 |
-| --- | --- |
-| `DATABASE_URL` | Pod 内的 PostgreSQL 连接串。用 `db.env` 中的数据库名、用户名和密码填写 `postgresql://schoolbus:PASSWORD@127.0.0.1:5432/schoolbus` |
-| `DEMO_PASSWORD` | 演示账号共用密码，默认 `123456` |
-| `DEEPSEEK_API_KEY` | 点击 AI 生成方案时使用 |
-| `DEEPSEEK_MODEL` | 默认 `deepseek-flash` |
+部署用的 `api.env` 放在 `bus-api.container` 同目录，包含 DeepSeek Key、模型 `deepseek-flash` 和演示密码 `123456`。这个文件随本地部署配置拷贝，并由 Git 忽略。[API Quadlet](../deploy/quadlet/bus-api.container)
 
-`GET /api/health` 会检查数据库连接。[API Quadlet](../deploy/quadlet/bus-api.container) · [API 环境示例](../deploy/api.env.example)
+API 从容器内的 `/tmp/bus-flutter.json` 读取演示状态，文件首次生成时包含账号、车辆和车次。`GET /api/health` 会检查该文件能否读取。按 Quadlet 重建容器会得到一套新样例，原来的预约和调度记录随旧容器一并清空。
 
 ## Web 和 Caddy
 
@@ -60,4 +44,4 @@ flutter build apk --release
 | 管理员 | 李管理员 | `13800000003` |
 | 司机 | 赵师傅 | `13800000004` |
 
-乘客预约后，管理员生成并确认调度。对应司机可以开始任务、上报模拟位置并结束任务。工作台约每 5 秒同步。车次过期后，可在 API 容器内运行 `python db.py`，为现有数据库追加一批新车次。
+乘客预约后，管理员生成并确认调度。对应司机可以开始任务、上报模拟位置并结束任务。工作台约每 5 秒同步。车次过期后，重建 API 容器可以开始一轮新的演示。

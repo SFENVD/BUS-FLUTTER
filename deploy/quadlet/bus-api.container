@@ -6,7 +6,7 @@ Image=localhost/bus-flutter-api:latest
 Pull=never
 ContainerName=bus-api
 Pod=bus-flutter.pod
-EnvironmentFile=%h/.config/bus-flutter/api.env
+EnvironmentFile=./api.env
 
 [Service]
 Restart=on-failure
