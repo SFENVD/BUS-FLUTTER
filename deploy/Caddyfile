@@ -6,7 +6,7 @@ bus.example.com {
 	}
 
 	handle {
-		root * /srv/school-bus/web
+		root * /srv/bus-flutter/web
 		header Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server

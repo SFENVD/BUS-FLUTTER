@@ -4,18 +4,22 @@ from pathlib import Path
 from uuid import uuid4
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 
 def connect():
-    return psycopg.connect(
-        host=os.environ.get("PGHOST", "bus-db"),
-        dbname=os.environ["POSTGRES_DB"],
-        user=os.environ["POSTGRES_USER"],
-        password=os.environ["POSTGRES_PASSWORD"],
-        connect_timeout=4,
-        row_factory=dict_row,
-    )
+    if dsn := os.getenv("DATABASE_URL"):
+        params = conninfo_to_dict(dsn)
+    else:
+        params = {
+            "host": os.getenv("PGHOST", "bus-db"),
+            "dbname": os.environ["POSTGRES_DB"],
+            "user": os.environ["POSTGRES_USER"],
+            "password": os.environ["POSTGRES_PASSWORD"],
+        }
+    params.setdefault("connect_timeout", "4")
+    return psycopg.connect(row_factory=dict_row, **params)
 
 
 def new_id():

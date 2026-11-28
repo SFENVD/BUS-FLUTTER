@@ -1,16 +1,13 @@
 [Unit]
-Description=School bus PostgreSQL
+Description=bus-flutter PostgreSQL
 
 [Container]
 Image=docker.io/library/postgres:17-alpine
 ContainerName=bus-db
-Network=bus.network
-EnvironmentFile=%h/.config/school-bus/db.env
-Volume=bus-db.volume:/var/lib/postgresql/data
+Pod=bus-flutter.pod
+EnvironmentFile=%h/.config/bus-flutter/db.env
+Volume=bus-flutter-postgres:/var/lib/postgresql/data
 
 [Service]
 Restart=on-failure
 TimeoutStartSec=300
-
-[Install]
-WantedBy=default.target

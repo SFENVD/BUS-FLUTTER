@@ -11,11 +11,9 @@
 ## 构建与部署
 
 - Dart 约束 `^3.11.5`，锁文件使用 `https://pub.flutter-io.cn`。Web 使用 `flutter build web --release --base-href / --dart-define=APP_MODE=admin`，Android 使用 `flutter build apk --release`，演示 APK 使用 Gradle 的 debug 签名。
-- `deploy/quadlet/` 放 rootless Quadlet 单元，`deploy/Containerfile` 的构建上下文是 `server/`。Caddy 托管 `build/web`，用 `handle /api/*` 原样转发给 API。宿主 Caddy 访问 `127.0.0.1:18080`，同网络容器访问 `bus-api:8000`。
-- `DEEPSEEK_API_KEY` 与数据库密码从部署账号的 `~/.config/school-bus/` 环境文件注入。启动、更新和演示步骤见 [README.md](README.md)。
+- `deploy/Containerfile` 的构建上下文是 `server/`。两个 Quadlet 容器加入 `bus-flutter.pod`，API 通过 `DATABASE_URL` 连接 Pod 内的 `127.0.0.1:5432`。Caddy 托管 `build/web`，用 `handle /api/*` 保留路径前缀。详见 [组件配置](docs/deploy.md)。
 
 ## Overleaf 交付
 
-- 课程报告正文的唯一来源是根目录 `main.tex`。`README.md` 用于开发与演示，`docs/` 原样保留历史资料，`report-assets/` 存报告图片和原始证据。描述现状时以当前源码和当次验证为准。
-- 改动 `main.tex`、`.latexmkrc` 或 `report-assets/` 后运行 `python3 tools/build_overleaf.py` 同步 `overleaf.zip`。归档检查要求正文自包含且每张打包图片经 `\reportfigure` 引用。
-- Overleaf 选 `main.tex` 与 XeLaTeX，使用 `ctexrep` 的 Fandol 字体。本地编译用 `latexmk -xelatex -outdir=build/report main.tex`。
+- `docs/main.tex` 保存课程原型基线，当前运行与部署说明见 `docs/deploy.md`。改动正文、`docs/.latexmkrc` 或 `docs/report-assets/` 后，从根目录运行 `python3 tools/build_overleaf.py` 和 `python3 tools/build_overleaf.py --check`。
+- Overleaf 上传 `docs/overleaf.zip`，选择主文件 `main.tex` 和 XeLaTeX。`docs/reference/` 与部署文档独立于报告归档。

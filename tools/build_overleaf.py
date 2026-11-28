@@ -9,23 +9,23 @@ from tempfile import NamedTemporaryFile
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
-ROOT = Path(__file__).resolve().parents[1]
-ARCHIVE = ROOT / "overleaf.zip"
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+ARCHIVE = DOCS / "overleaf.zip"
 ALLOWED_ASSETS = {".png", ".jpg", ".jpeg", ".mdj", ".mpp", ".csv"}
 
 
 def inputs():
-    paths = [ROOT / "main.tex", ROOT / ".latexmkrc"]
-    paths.extend(sorted((ROOT / "report-assets").rglob("*")))
+    paths = [DOCS / "main.tex", DOCS / ".latexmkrc"]
+    paths.extend(sorted((DOCS / "report-assets").rglob("*")))
     files = {}
     for path in paths:
         if path.is_dir():
             continue
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"Missing or non-regular input: {path}")
-        if path.parent != ROOT and path.suffix.lower() not in ALLOWED_ASSETS:
+        if path.parent != DOCS and path.suffix.lower() not in ALLOWED_ASSETS:
             raise ValueError(f"Unexpected asset type: {path}")
-        files[path.relative_to(ROOT).as_posix()] = path.read_bytes()
+        files[path.relative_to(DOCS).as_posix()] = path.read_bytes()
     source = files["main.tex"].decode("utf-8")
     if re.search(r"\\(?:input|include|includeonly|lstinputlisting|VerbatimInput)\b", source):
         raise ValueError("Report text must remain self-contained in main.tex")
@@ -57,7 +57,7 @@ def main():
                     raise ValueError(f"Stale archive entry: {name}")
         print(f"OK: {ARCHIVE.name} matches all {len(files)} inputs")
         return
-    with NamedTemporaryFile(dir=ROOT, suffix=".zip", delete=False) as temporary:
+    with NamedTemporaryFile(dir=DOCS, suffix=".zip", delete=False) as temporary:
         temporary_path = Path(temporary.name)
     try:
         with ZipFile(temporary_path, "w", compression=ZIP_DEFLATED, compresslevel=9) as archive:

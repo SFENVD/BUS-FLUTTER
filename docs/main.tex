@@ -1,5 +1,5 @@
 % !TeX program = xelatex
-% 唯一项目正文；图像和原始建模证据在 report-assets/。
+% 课程报告正文。图像和原始证据位于同目录的 report-assets/。
 \documentclass[UTF8,fontset=fandol,zihao=-4,oneside]{ctexrep}
 \usepackage[a4paper,margin=2.2cm]{geometry}
 \usepackage{graphicx,longtable,booktabs,array,tabularx,xcolor}
@@ -55,6 +55,8 @@ Overleaf 主文件：\texttt{main.tex}\quad 编译器：XeLaTeX\par
 \pagenumbering{roman}
 \chapter*{摘要与阅读说明}
 \addcontentsline{toc}{chapter}{摘要与阅读说明}
+正文记录 2026 年 11 月 8 日的课程原型基线（提交 \texttt{08d640a}）。文中“当前实现”及运行、测试和发布命令均对应该版本。仓库后续接入了 PostgreSQL、服务端 DeepSeek 和 Caddy，最新部署参数见仓库的 \pathcode{docs/deploy.md}。
+
 校车管理系统面向学生、教职工、司机及校园运营管理人员，采用一个 Flutter 工程提供普通用户、司机、后台管理三类入口。应用以 Mock 样例初始化 Riverpod 状态，演示预约选座、模拟支付、取消扣分、司机任务与模拟定位、车辆司机维护、调度建议确认、位置展示和统计看板。2026 年 11 月修订增加网页 localStorage 保存和同源标签页同步，刷新后可恢复业务数据；原生平台仍使用会话内存。认证会话和密码不保存，当前没有真实后端或跨设备同步。
 
 本文不是把原文件逐份附在末尾，而是将相同内容去重，按软件生命周期重新组织，并保留原有 UML 图、计划截图、后台测试截图及可编辑建模证据。所有正文集中于本文件；辅助文件不构成另一套报告。
@@ -685,8 +687,8 @@ flutter test --coverage
 平台工程 & android/、ios/、web/、linux/、macos/、windows/ \\
 CI/CD & .github/workflows/flutter-ci-cd.yml \\
 预备数据库 & supabase/migrations/、supabase/seed/ \\
-唯一文档正文 & main.tex；历史图像及原始证据在 report-assets/ \\
-Overleaf 交付 & overleaf.zip，由 tools/build\_overleaf.py 重建 \\
+唯一课程报告正文 & docs/main.tex，图像及原始证据位于 docs/report-assets/ \\
+Overleaf 交付 & docs/overleaf.zip，由 tools/build\_overleaf.py 重建 \\
 入口与代理约定 & README.md 只保留链接；AGENTS.md 仅记录代理工作约定 \\
 \bottomrule
 \end{longtable}
@@ -715,23 +717,18 @@ CI 与本地使用相同的非改写格式门禁，格式不符即失败；Overl
 \pathcode{supabase/migrations/202605110001_initial_schema.sql} 包含 profiles、vehicles、drivers、trips、bookings、payments、dispatch\_demands、dispatch\_plans、vehicle\_locations、notifications，定义状态枚举、约束、索引、更新时间触发器、辅助权限函数和 RLS policy。
 活动预约的座位和用户车次组合有条件唯一索引；driver 的车辆绑定列 unique；profiles 与 Supabase \texttt{auth.users} 外键相连。数据库 payment\_method 还有 manual，而当前 Dart 只含 wechat/alipay，未来接入需显式适配。
 
-若专门验证数据库，在隔离开发 Supabase 实例中先执行迁移，随后创建三名 Auth 用户，最后执行种子文件：
-\begin{code}
-13800000001@school-bus.local / 123456
-13800000002@school-bus.local / 123456
-13800000003@school-bus.local / 123456
-supabase/seed/202605110001_seed_demo_data.sql
-\end{code}
+该基线单独验证数据库时使用隔离的开发 Supabase 实例。先执行迁移，再创建种子 SQL 文件头部指定的三名 Auth 用户，最后执行 \pathcode{supabase/seed/202605110001_seed_demo_data.sql}。
 种子依赖这三名 Auth 用户的 ID，未先创建用户会缺少相应 profile。当前仓库没有 Supabase CLI 配置、客户端初始化或后端切换，不编造 \texttt{supabase start} / 自动 reset 的现成工作流。现有 RLS 允许用户修改某些自身 profile/payment 字段，不能据此认为服务端信用和付款状态已被安全保护；生产接入需专项权限审查与事务设计。
 
 \section{单一文档打包与维护}
-\texttt{main.tex} 为唯一维护的正文，\texttt{report-assets/uml/} 为 UML 与过程图片，\texttt{plan/} 为原计划图，\texttt{admin/} 为后台历史截图，\texttt{evidence/} 为 StarUML、MPP、CSV 可编辑证据。2026 年 11 月从仓库已有的 \pathcode{docs/overleaf.zip} 恢复这套综合源文件，并保留用户上传的 docs 历史资料；后续只更新根目录正文和根目录交付包。新 ZIP 顶层直接包含 main.tex 与 .latexmkrc，没有外层项目目录，没有旧 Word/PDF/Markdown 报告，也不要求 Overleaf 访问仓库外部路径。
+\pathcode{docs/main.tex} 是课程报告的唯一维护正文。配套图像及可编辑证据集中于 \pathcode{docs/report-assets/}。上传 \pathcode{docs/overleaf.zip} 到 Overleaf，选择主文件 \texttt{main.tex} 和 XeLaTeX。压缩包顶层包含正文、\texttt{.latexmkrc} 和 \texttt{report-assets/}。
 
 \begin{code}
 python3 tools/build_overleaf.py
 python3 tools/build_overleaf.py --check
 # When a local TeX Live / XeLaTeX toolchain is installed:
-latexmk -xelatex -outdir=build/report main.tex
+cd docs
+latexmk -xelatex -outdir=../build/report main.tex
 \end{code}
 脚本仅使用 Python 标准库，检查所有图像已被正文引用、资源存在、正文没有拆分输入，并以固定 ZIP 元数据打包。check 模式验证 ZIP 文件列表、CRC 和每项内容与当前源文件一致。修改正文、图片或证据后需重建交付包，不能只改 ZIP 或恢复多份平行正文。
 
