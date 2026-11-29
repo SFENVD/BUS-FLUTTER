@@ -1,10 +1,13 @@
 from contextlib import asynccontextmanager
 from datetime import timedelta
+from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 import os
 
 from fastapi import FastAPI, Header, HTTPException
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+
 import operations as ops
 from deepseek import generate_assignments
 from store import initialize, now, store
@@ -125,3 +128,9 @@ def mutate(action: str, body: dict, authorization: str | None = Header(default=N
         ops.require(user["role"] == role, "当前角色无法执行此操作", 403)
         message = handler(data, user, body)
     return {"message": message}
+
+
+# Mount the packaged frontend after the API routes so they take precedence.
+web_dir = Path(__file__).with_name("web")
+if web_dir.is_dir():
+    app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")

@@ -1,29 +1,33 @@
 # 部署参考
 
-`bus-flutter-pod.service` 管理单个 API 容器。Pod 将 API 的 `8000/tcp` 映射到宿主机 `127.0.0.1:18080`。[Pod Quadlet](../deploy/quadlet/bus-flutter.pod)
+`bus-flutter-pod.service` 管理单个容器，提供 Web 和 API。Pod 将容器的 `8000/tcp` 映射到宿主机 `127.0.0.1:18080`。[Pod Quadlet](../deploy/quadlet/bus-flutter.pod)
 
-## API
+## Web 构建
 
-从仓库根目录构建镜像。
-
-```sh
-podman build -f deploy/Containerfile -t localhost/bus-flutter-api:latest server/
-```
-
-部署用的 `api.env` 放在 `bus-api.container` 同目录，包含 DeepSeek Key、模型 `deepseek-flash` 和演示密码 `123456`。这个文件随本地部署配置拷贝，并由 Git 忽略。[API Quadlet](../deploy/quadlet/bus-api.container)
-
-API 从容器内的 `/tmp/bus-flutter.json` 读取演示状态，文件首次生成时包含账号、车辆和车次。`GET /api/health` 会检查该文件能否读取。按 Quadlet 重建容器会得到一套新样例，原来的预约和调度记录随旧容器一并清空。
-
-## Web 和 Caddy
-
-构建产物为 `build/web/`。
+在开发机生成 `build/web/`。
 
 ```sh
 PUB_HOSTED_URL=https://pub.flutter-io.cn flutter pub get
-flutter build web --release --base-href / --dart-define=APP_MODE=admin
+flutter build web --release --base-href / --no-web-resources-cdn \
+  --dart-define=APP_MODE=admin
 ```
 
-在现有 Caddy 站点中将静态根目录指向 Web 产物，并将 `/api/*` 原样反代给 API。宿主机 Caddy 可使用 `127.0.0.1:18080`。[Caddy 站点示例](../deploy/Caddyfile)
+## 容器镜像
+
+在含有 `build/web/` 构建产物的仓库根目录执行。镜像将 Web 放在 `/app/web/`。
+
+```sh
+podman build --build-context flutter_web=./build/web \
+  -f deploy/Containerfile -t localhost/bus-flutter-api:latest server/
+```
+
+部署用的 `api.env` 放在 `bus-api.container` 同目录，包含 DeepSeek Key、模型 `deepseek-flash` 和演示密码 `123456`。这个文件随 Quadlet 配置拷贝，并由 Git 忽略。[API Quadlet](../deploy/quadlet/bus-api.container)
+
+API 从容器内的 `/tmp/bus-flutter.json` 读取演示状态，文件首次生成时包含账号、车辆和车次。`GET /api/health` 检查该文件能否读取。重建容器会重新初始化演示状态。
+
+## Caddy
+
+宿主机 Caddy 将 `bus-flutter.scumaker.org` 的全部请求反代到 `127.0.0.1:18080`。容器提供首页、静态资源和 `/api/*`。站点沿用 Caddy 服务的 `CF_API_TOKEN` 执行 DNS-01 续签。[Caddy 站点配置](../deploy/Caddyfile)
 
 容器化 Caddy 可与后端共用启用了 DNS 的 Podman 网络。在 `bus-flutter.pod` 的 `[Pod]` 段设置 `Network=`，Caddy 指向 `bus-flutter:8000`。
 

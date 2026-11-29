@@ -10,8 +10,8 @@
 
 ## 构建与部署
 
-- Dart 约束 `^3.11.5`，锁文件使用 `https://pub.flutter-io.cn`。Web 使用 `flutter build web --release --base-href / --dart-define=APP_MODE=admin`，Android 使用 `flutter build apk --release`，演示 APK 使用 Gradle 的 debug 签名。
-- `deploy/Containerfile` 的构建上下文是 `server/`。`bus-flutter.pod` 运行 `bus-api.container`，API 同目录的 `api.env` 由 Git 忽略。重建容器会重置 JSON 演示状态。Caddy 托管 `build/web`，用 `handle /api/*` 保留路径前缀。详见 [组件配置](docs/deploy.md)。
+- Dart 约束 `^3.11.5`，锁文件使用 `https://pub.flutter-io.cn`。Web 构建参数为 `--release --base-href / --no-web-resources-cdn --dart-define=APP_MODE=admin`。Android 使用 `flutter build apk --release`，演示 APK 使用 Gradle 的 debug 签名。
+- `deploy/Containerfile` 的主构建上下文是 `server/`，附加 `--build-context flutter_web=./build/web` 将前端打进镜像。FastAPI 在 API 路由后挂载 Web，Caddy 将整个站点反代到同一个端口。`api.env` 和 `bus-api.container` 同目录，重建容器会重置 JSON 演示状态。[组件配置](docs/deploy.md)
 
 ## Overleaf 交付
 
