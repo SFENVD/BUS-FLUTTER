@@ -11,7 +11,7 @@
 ## 构建与部署
 
 - Dart 约束 `^3.11.5`，锁文件使用 `https://pub.flutter-io.cn`。Web 使用 `flutter build web --release --base-href / --dart-define=APP_MODE=admin`，Android 使用 `flutter build apk --release`，演示 APK 使用 Gradle 的 debug 签名。
-- `deploy/Containerfile` 的构建上下文是 `server/`。两个 Quadlet 容器加入 `bus-flutter.pod`，API 通过 `DATABASE_URL` 连接 Pod 内的 `127.0.0.1:5432`。Caddy 托管 `build/web`，用 `handle /api/*` 保留路径前缀。详见 [组件配置](docs/deploy.md)。
+- 从仓库根目录构建唯一的应用镜像，内含 FastAPI 和已编译的 Flutter Web。应用与 PostgreSQL 属于同一个 `bus-flutter.pod`；宿主机回环端口 18080 映射到应用的 8000。打包入口为 `sh tools/package_deploy.sh`，服务器安装与升级入口为 `sh deploy/install.sh`。数据库使用原命名卷 `bus-flutter-postgres`。详见[部署说明](docs/deploy.md)。
 
 ## Overleaf 交付
 

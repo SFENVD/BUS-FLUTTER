@@ -1,10 +1,13 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 from secrets import compare_digest, token_urlsafe
 import os
 
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 from psycopg.errors import UniqueViolation
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.staticfiles import StaticFiles
 
 import operations as ops
 from db import connect, initialize
@@ -124,3 +127,29 @@ def mutate(action: str, body: dict, authorization: str | None = Header(default=N
     except UniqueViolation as error:
         raise HTTPException(409, "手机号、车牌、座位或车辆绑定已被使用") from error
     return {"message": message}
+
+
+web_root = Path(os.getenv("BUS_WEB_ROOT", "/app/web"))
+if (web_root / "index.html").is_file():
+    web_files = StaticFiles(directory=web_root)
+
+    async def serve_web(scope, receive, send):
+        if scope["type"] != "http":
+            return await app.router.not_found(scope, receive, send)
+
+        path = web_files.get_path(scope)
+        namespace = path.split(os.sep, 1)[0]
+        if namespace == "api":
+            raise HTTPException(404)
+        try:
+            response = await web_files.get_response(path, scope)
+        except StarletteHTTPException as error:
+            if error.status_code != 404 or Path(path).suffix or namespace in {"assets", "canvaskit", "icons"}:
+                raise
+            response = await web_files.get_response("index.html", scope)
+        # Flutter release assets use stable names across builds.
+        response.headers["Cache-Control"] = "no-cache"
+        await response(scope, receive, send)
+
+    # Let API routes retain their own redirects and method errors.
+    app.router.default = serve_web

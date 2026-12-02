@@ -1,12 +1,16 @@
 [Unit]
-Description=bus-flutter API
+Description=School bus Flutter Web and API
+Wants=bus-db.service
+After=bus-db.service
 
 [Container]
 Image=localhost/bus-flutter-api:latest
 Pull=never
 ContainerName=bus-api
 Pod=bus-flutter.pod
+EnvironmentFile=%h/.config/bus-flutter/db.env
 EnvironmentFile=%h/.config/bus-flutter/api.env
+Environment=PGHOST=127.0.0.1
 
 [Service]
 Restart=on-failure

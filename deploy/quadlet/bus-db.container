@@ -7,6 +7,10 @@ ContainerName=bus-db
 Pod=bus-flutter.pod
 EnvironmentFile=%h/.config/bus-flutter/db.env
 Volume=bus-flutter-postgres:/var/lib/postgresql/data
+HealthCmd=pg_isready -q -h 127.0.0.1 -p 5432
+HealthInterval=5s
+HealthTimeout=3s
+Notify=healthy
 
 [Service]
 Restart=on-failure

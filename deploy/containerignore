@@ -1,0 +1,8 @@
+**
+!server/
+!server/*.py
+!server/requirements.txt
+!server/schema.sql
+!build/
+!build/web/
+!build/web/**

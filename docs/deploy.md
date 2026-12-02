@@ -1,57 +1,66 @@
-# 部署参考
+# 校车系统部署
 
-API 和 PostgreSQL 作为两个容器运行在同一个 `bus-flutter` Pod，由 `bus-flutter-pod.service` 管理。Pod 将 API 的 `8000/tcp` 映射到宿主机 `127.0.0.1:18080`。两个容器的环境文件位于 `~/.config/bus-flutter/`。[Pod Quadlet](../deploy/quadlet/bus-flutter.pod)
-
-## PostgreSQL
-
-| 项目 | 配置 |
-| --- | --- |
-| 镜像示例 | `docker.io/library/postgres:17-alpine` |
-| 容器内端口 | `5432/tcp` |
-| 数据目录 | `/var/lib/postgresql/data` |
-| 容器初始化变量 | `POSTGRES_DB`、`POSTGRES_USER`、`POSTGRES_PASSWORD` |
-
-数据默认保存在 `bus-flutter-postgres` 卷。已有数据库卷可通过 `bus-db.container` 的 `Volume=` 接入。API 启动时执行建表语句并初始化演示数据，连接角色需要在目标 schema 创建表和读写数据的权限。[建表 SQL](../server/schema.sql) · [数据库 Quadlet](../deploy/quadlet/bus-db.container) · [数据库环境示例](../deploy/db.env.example)
-
-## API
-
-从仓库根目录构建镜像。
+**一个 Pod、两个业务容器、三个 systemd 用户服务**。FastAPI 同时提供编译好的 Flutter 网页和 `/api/` 接口，PostgreSQL 17 保管业务数据。日常整组重启只需一条命令。
 
 ```sh
-podman build -f deploy/Containerfile -t localhost/bus-flutter-api:latest server/
+systemctl --user restart bus-flutter-pod.service
 ```
 
-| 环境变量 | 值 |
-| --- | --- |
-| `DATABASE_URL` | Pod 内的 PostgreSQL 连接串。用 `db.env` 中的数据库名、用户名和密码填写 `postgresql://schoolbus:PASSWORD@127.0.0.1:5432/schoolbus` |
-| `DEMO_PASSWORD` | 演示账号共用密码，默认 `123456` |
-| `DEEPSEEK_API_KEY` | 点击 AI 生成方案时使用 |
-| `DEEPSEEK_MODEL` | 默认 `deepseek-flash` |
+| 服务 | Podman 对象 | 职责 |
+| --- | --- | --- |
+| `bus-flutter-pod.service` | `bus-flutter` Pod | 统一启停应用与数据库，发布宿主机回环端口 18080 |
+| `bus-api.service` | `bus-api` 容器 | 同一应用镜像提供网页、静态资源和 API，监听 Pod 内的 8000 |
+| `bus-db.service` | `bus-db` 容器 | PostgreSQL 在 Pod 内监听 5432，业务数据写入持久卷 |
 
-`GET /api/health` 会检查数据库连接。[API Quadlet](../deploy/quadlet/bus-api.container) · [API 环境示例](../deploy/api.env.example)
+Podman 列表里还可能显示一个 infra 容器，它负责共享命名空间。项目已有的域名入口可继续提供 HTTPS。
 
-## Web 和 Caddy
+## 开发机打包
 
-构建产物为 `build/web/`。
+在仓库根目录构建一次。生成的 `build/bus-flutter-deploy.tar.gz` 包含编译好的 Web、服务端、建表 SQL、Quadlet、安装脚本和本文。服务器直接使用包内的 Web 产物。
 
 ```sh
 PUB_HOSTED_URL=https://pub.flutter-io.cn flutter pub get
 flutter build web --release --base-href / --dart-define=APP_MODE=admin
+sh tools/package_deploy.sh
 ```
 
-在现有 Caddy 站点中将静态根目录指向 Web 产物，并将 `/api/*` 原样反代给 API。宿主机 Caddy 可使用 `127.0.0.1:18080`。[Caddy 站点示例](../deploy/Caddyfile)
+## 服务器首次安装和后续更新
 
-容器化 Caddy 可与后端共用启用了 DNS 的 Podman 网络。在 `bus-flutter.pod` 的 `[Pod]` 段设置 `Network=`，Caddy 指向 `bus-flutter:8000`。
-
-## Android
+在有 systemd 用户服务、cgroup v2、Podman 5.4+ 和 curl 的 Linux 服务器上，以**同一个普通部署账号**执行。在 Debian 精简系统上应安装 Podman 的推荐依赖（含 catatonit），并确保系统启动时能到达 network-online.target。构建需要访问镜像仓库和 Python 包源。升级同样是上传新包、解压、运行安装脚本。
 
 ```sh
-flutter build apk --release
+mkdir -p ~/bus-flutter-release
+tar -xzf bus-flutter-deploy.tar.gz -C ~/bus-flutter-release
+sh ~/bus-flutter-release/deploy/install.sh
 ```
 
-演示 APK 位于 `build/app/outputs/flutter-apk/app-release.apk`，使用项目的 debug 签名。登录页填写 Caddy 站点地址。构建选项 `--dart-define=API_BASE_URL=https://bus.example.com` 可预填地址。
+安装脚本在服务器上构建应用镜像，安装三个 Quadlet 单元，开启该用户的 linger，重启 Pod，检查网页和数据库健康接口。首次安装会为新库生成随机密码。再次执行时，沿用已有环境文件、数据库卷以及已安装数据库单元中的自定义数据挂载。如果管理员限制了 linger，请管理员执行一次 `sudo loginctl enable-linger 部署用户名`，再运行安装。[安装脚本](../deploy/install.sh) · [Pod 定义](../deploy/quadlet/bus-flutter.pod)
 
-## 演示账号
+## 首次接入或从原部署升级
+
+- **数据库和凭据**。默认卷名为 `bus-flutter-postgres`，挂载到 `/var/lib/postgresql/data`。升级前可以用 `podman inspect bus-db --format '{{json .Mounts}}'` 核对原库的挂载。已有单独管理的外部卷或绑定目录，可先将解压包中 `deploy/quadlet/bus-db.container` 的 `Volume=` 设为原挂载。安装时沿用原部署用户和原数据库凭据。
+- **配置位置**。`~/.config/bus-flutter/db.env` 保存数据库名、用户名和密码，两容器读取同一份。已有 `api.env` 中的 `DATABASE_URL` 继续优先生效，单 Pod 部署应指向 `127.0.0.1:5432`。`DEMO_PASSWORD`、`DEEPSEEK_API_KEY` 和 `DEEPSEEK_MODEL` 放在 `api.env`。修改后重启 Pod 即可。已有数据库的密码须与库中角色密码一致。
+- **网页入口**。本机打开 `http://127.0.0.1:18080/`，同地址的 `/api/health` 应返回 `{"status":"ok"}`。若已有宿主机 Caddy，将旧的静态目录和 API 分流替换为整站反代到 `127.0.0.1:18080`，保留原域名和证书配置并重载 Caddy。之后发布网页只需更新应用镜像。外层代理在其他机器或容器内时，需使用其可达的地址与相应端口映射。[域名入口示例](../deploy/Caddyfile)
+
+## 开机恢复与数据核对
+
+`loginctl show-user "$(id -un)" -p Linger` 应显示 `Linger=yes`。服务器启动后，用户管理器会通过 `default.target` 拉起 Pod 及两个容器。网页随本地镜像恢复，原 PostgreSQL 卷保留预约、方案和轨迹。可先创建一条预约并记录编号，整组重启或服务器正常重启后，再用同一账号核对该预约。日常更新保留命名卷。[Quadlet 启动规则](https://docs.podman.io/en/latest/markdown/podman-systemd.unit.5.html)
+
+```sh
+systemctl --user is-active bus-flutter-pod.service bus-api.service bus-db.service
+curl -fsS http://127.0.0.1:18080/api/health
+journalctl --user -u bus-db -u bus-api -b --no-pager -n 80
+```
+
+需要在磁盘损坏后恢复时，另存一份库外备份。以下命令生成可交给 `pg_restore` 的逻辑备份，将文件复制到其他磁盘或主机即可留存。
+
+```sh
+podman exec bus-db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "schoolbus-$(date +%F-%H%M%S).dump"
+```
+
+## Android 和演示账号
+
+`flutter build apk --release` 生成演示 APK，使用项目的 debug 签名。登录页填写可访问的站点地址，或用 `--dart-define=API_BASE_URL=https://bus.example.com` 预填地址。
 
 | 角色 | 姓名 | 手机号 |
 | --- | --- | --- |
@@ -60,4 +69,4 @@ flutter build apk --release
 | 管理员 | 李管理员 | `13800000003` |
 | 司机 | 赵师傅 | `13800000004` |
 
-乘客预约后，管理员生成并确认调度。对应司机可以开始任务、上报模拟位置并结束任务。工作台约每 5 秒同步。车次过期后，可在 API 容器内运行 `python db.py`，为现有数据库追加一批新车次。
+默认演示密码为 `123456`。车次过期后，可运行 `podman exec bus-api python db.py` 追加一批新车次。
